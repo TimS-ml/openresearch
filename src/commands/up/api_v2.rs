@@ -486,6 +486,7 @@ fn routes(api: Arc<Api>) -> Router {
             get(view).head(view_etag).put(set_view),
         )
         .route("/api/v2/chats/{id}/milestone", post(milestone))
+        .route("/api/v2/chat-tools/{name}", post(chat_tool))
         .route("/api/v2/events", get(events))
         .route("/api/v2/compute/{action}", post(compute))
         .route_layer(middleware::from_fn_with_state(api.clone(), authenticate))
@@ -693,6 +694,35 @@ async fn milestone(
             report::Milestone::Skipped(why) => json!({"noted": false, "why": why}),
         },
     ))
+}
+
+/// `orx chat`: a person at this machine calls a chat tool agents reach through `orx mcp`. As
+/// there, a tool's refusal is its answer, `isError` set, so the caller reads one shape.
+async fn chat_tool(
+    State(api): State<Arc<Api>>,
+    Path(name): Path<String>,
+    Json(args): Json<Value>,
+) -> Json<Value> {
+    let answer = async {
+        // A message waits out a data-directory move like a launch does; a missing chat is
+        // the tool's to report.
+        let _admitted = match args.get("chatId").and_then(Value::as_str) {
+            Some(id) if name == "send" => {
+                let project = api
+                    .store()
+                    .get_chat_session(id.trim())?
+                    .map(|chat| chat.project_id);
+                project.map(|project| (api.admit)(&project)).transpose()?
+            }
+            _ => None,
+        };
+        super::agent_tools::call_from_command_line(&api.chat, &name, &args).await
+    };
+    let (text, is_error) = match answer.await {
+        Ok(text) => (text, false),
+        Err(error) => (format!("{error:#}"), true),
+    };
+    Json(json!({ "text": text, "isError": is_error }))
 }
 
 #[derive(Deserialize)]

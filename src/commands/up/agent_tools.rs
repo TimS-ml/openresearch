@@ -1,8 +1,10 @@
 //! The tools behind `orx mcp`: the stdio MCP server every agent harness
 //! is given relays `tools/list` and `tools/call` here, authenticated as the
-//! chat that harness runs.
+//! chat that harness runs. `orx chat` reaches the chat tools among them from
+//! the command line, through API v2.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use axum::extract::State;
 use axum::http::StatusCode;
@@ -13,8 +15,8 @@ use serde_json::{json, Value};
 use super::{harnesses_payload, reject_if_moving, ApiError, ApiResult, AppState, HarnessQuery};
 use crate::error::{anyhow, bail, Result};
 use crate::local::chat::{
-    delegation, env_request, news, OrxDisplay, OrxKind, OrxSource, PromptAnswer, TurnOverrides,
-    ORX_MESSAGE_PREFIX,
+    delegation, env_request, news, ChatHost, OrxDisplay, OrxKind, OrxSource, PromptAnswer,
+    TurnOverrides, ORX_MESSAGE_PREFIX,
 };
 use crate::local::model_routes;
 use crate::store::search::SearchRequest;
@@ -262,7 +264,12 @@ async fn call(
                     .map(|turn| turn.id);
                 store.subscribe_chat(&caller.id, &target.id, told.as_deref())?;
                 let working = state.chat.is_busy(&target.id).await;
-                lines.push(delegation::status(&store, &target, working, &caller.id)?);
+                lines.push(delegation::status(
+                    &store,
+                    &target,
+                    working,
+                    Some(&caller.id),
+                )?);
             }
             Ok(format!("Subscribed.\n\n{}", lines.join("\n\n---\n\n")))
         }
@@ -275,101 +282,10 @@ async fn call(
             Ok(format!("Unsubscribed from {}.", ids.join(", ")))
         }
         "wait" => wait(state, caller, args).await,
-        "chats" => chats(state, caller, args).await,
-        "status" => {
-            let store = Store::open()?;
-            let target = chat(&store, text(args, "chatId")?)?;
-            let working = state.chat.is_busy(&target.id).await;
-            delegation::status(&store, &target, working, &caller.id)
-        }
-        "read" => {
-            let store = Store::open()?;
-            let reference = optional_text(args, "ref");
-            let before = optional_text(args, "before");
-            if reference.is_some() && before.is_some() {
-                bail!("Use either `ref` or `before`.");
-            }
-            let cited = reference
-                .or(before)
-                .map(|cited| {
-                    delegation::cited_message(&store, cited)?
-                        .ok_or_else(|| anyhow!("Message ref `{cited}` is missing or ambiguous."))
-                })
-                .transpose()?;
-            if let Some(message) = &cited {
-                if optional_text(args, "chatId").is_some_and(|id| id != message.session_id) {
-                    bail!("The message belongs to a different chat.");
-                }
-                if reference.is_some() {
-                    return delegation::read_message(message);
-                }
-            }
-            let id = cited
-                .as_ref()
-                .map(|message| message.session_id.as_str())
-                .or(optional_text(args, "chatId"))
-                .unwrap_or(&caller.id);
-            let target = chat(&store, id)?;
-            let limit = args
-                .get("limit")
-                .and_then(Value::as_u64)
-                .unwrap_or(10)
-                .clamp(1, 50);
-            delegation::transcript(
-                &store,
-                &target.id,
-                limit as usize,
-                cited.as_ref().map(|message| message.id.as_str()),
-            )
-        }
-        "send" => {
-            let store = Store::open()?;
-            let target = chat(&store, text(args, "chatId")?)?;
-            let written = text(args, "message")?;
-            let message = format!(
-                "{ORX_MESSAGE_PREFIX}Message from chat `{}`:\n\n{}",
-                caller.id,
-                delegation::expand_refs(&store, written)?
-            );
-            let shown = OrxDisplay {
-                text: written.to_string(),
-                source: OrxSource {
-                    kind: OrxKind::Message,
-                    from: Some(caller.id.clone()),
-                    status: None,
-                },
-            };
-            let client_turn_id = optional_text(args, "clientRequestId")
-                .map(|key| format!("ct_send_{}", delegation::request_key(&caller.id, key)));
-            let sent = state
-                .chat
-                .steer_message(
-                    &target.id,
-                    message,
-                    TurnOverrides::default(),
-                    Vec::new(),
-                    Vec::new(),
-                    client_turn_id,
-                    Some(shown),
-                )
-                .await?;
-            Ok(match sent {
-                None => format!("Sent into chat `{}`'s running turn.", target.id),
-                Some(result)
-                    if result.queued
-                        && !crate::local::harness::supports_steering(&target.harness) =>
-                {
-                    format!(
-                        "Queued for chat `{}`'s next turn: its agent takes no messages mid-turn.",
-                        target.id
-                    )
-                }
-                Some(result) if result.queued => {
-                    format!("Queued for chat `{}`'s next turn.", target.id)
-                }
-                Some(_) => format!("Chat `{}` started a turn with your message.", target.id),
-            })
-        }
+        "chats" => chats(&state.chat, Some(caller), args).await,
+        "status" => status(&state.chat, Some(caller), args).await,
+        "read" => read(Some(caller), args),
+        "send" => send(&state.chat, Some(caller), args).await,
         "answer" => {
             let store = Store::open()?;
             let target = chat(&store, text(args, "chatId")?)?;
@@ -487,6 +403,169 @@ async fn call(
     }
 }
 
+/// The tools `orx chat` gives a person at this machine, who reads and messages chats the way an
+/// agent does through `orx mcp`, from no chat of their own.
+pub(crate) const COMMAND_LINE_TOOLS: [&str; 4] = ["chats", "status", "read", "send"];
+
+/// Runs one of [`COMMAND_LINE_TOOLS`]. With no calling chat to fall back on, each names its chat,
+/// and `send` names who the message is from.
+pub(crate) async fn call_from_command_line(
+    host: &Arc<ChatHost>,
+    name: &str,
+    args: &Value,
+) -> Result<String> {
+    match name {
+        "chats" => chats(host, None, args).await,
+        "status" => status(host, None, args).await,
+        "read" => read(None, args),
+        "send" => send(host, None, args).await,
+        other => bail!(
+            "`orx chat` has no tool `{other}`; it offers {}.",
+            COMMAND_LINE_TOOLS.join(", ")
+        ),
+    }
+}
+
+/// One chat's state as `caller` sees it.
+async fn status(
+    host: &ChatHost,
+    caller: Option<&StoredChatSession>,
+    args: &Value,
+) -> Result<String> {
+    let store = Store::open()?;
+    let target = chat(&store, text(args, "chatId")?)?;
+    let working = host.is_busy(&target.id).await;
+    delegation::status(
+        &store,
+        &target,
+        working,
+        caller.map(|caller| caller.id.as_str()),
+    )
+}
+
+/// A chat's recent messages, or one message by its ref; an agent's own chat by default.
+fn read(caller: Option<&StoredChatSession>, args: &Value) -> Result<String> {
+    let store = Store::open()?;
+    let reference = optional_text(args, "ref");
+    let before = optional_text(args, "before");
+    if reference.is_some() && before.is_some() {
+        bail!("Use either `ref` or `before`.");
+    }
+    let cited = reference
+        .or(before)
+        .map(|cited| {
+            delegation::cited_message(&store, cited)?
+                .ok_or_else(|| anyhow!("Message ref `{cited}` is missing or ambiguous."))
+        })
+        .transpose()?;
+    if let Some(message) = &cited {
+        if optional_text(args, "chatId").is_some_and(|id| id != message.session_id) {
+            bail!("The message belongs to a different chat.");
+        }
+        if reference.is_some() {
+            return delegation::read_message(message);
+        }
+    }
+    let id = cited
+        .as_ref()
+        .map(|message| message.session_id.as_str())
+        .or(optional_text(args, "chatId"))
+        .or(caller.map(|caller| caller.id.as_str()))
+        .ok_or_else(|| anyhow!("Name the chat to read in `chatId`, or a message in `ref`."))?;
+    let target = chat(&store, id)?;
+    let limit = args
+        .get("limit")
+        .and_then(Value::as_u64)
+        .unwrap_or(10)
+        .clamp(1, 50);
+    delegation::transcript(
+        &store,
+        &target.id,
+        limit as usize,
+        cited.as_ref().map(|message| message.id.as_str()),
+    )
+}
+
+/// The longest name a message sent from the command line is signed with.
+const MAX_AUTHOR_CHARS: usize = 64;
+
+/// A message for another chat's next turn, or its running one where its agent takes steering.
+/// From the command line it carries who sent it, for that chat's agent and its transcript.
+async fn send(
+    host: &Arc<ChatHost>,
+    caller: Option<&StoredChatSession>,
+    args: &Value,
+) -> Result<String> {
+    let store = Store::open()?;
+    let target = chat(&store, text(args, "chatId")?)?;
+    let written = text(args, "message")?;
+    let expanded = delegation::expand_refs(&store, written)?;
+    let (message, source, sender) = match caller {
+        Some(caller) => (
+            format!(
+                "{ORX_MESSAGE_PREFIX}Message from chat `{}`:\n\n{expanded}",
+                caller.id
+            ),
+            OrxSource {
+                kind: OrxKind::Message,
+                from: Some(caller.id.clone()),
+                by: None,
+                status: None,
+            },
+            caller.id.clone(),
+        ),
+        None => {
+            let by = optional_text(args, "from").ok_or_else(|| {
+                anyhow!("Say who the message is from in `from`, such as their name; the chat's agent and transcript show it.")
+            })?;
+            if by.chars().count() > MAX_AUTHOR_CHARS || by.chars().any(char::is_control) {
+                bail!("`from` is a name on one line, at most {MAX_AUTHOR_CHARS} characters.");
+            }
+            (
+                format!("{ORX_MESSAGE_PREFIX}Message from {by}, who sent it from this machine's command line with `orx chat send`:\n\n{expanded}"),
+                OrxSource {
+                    kind: OrxKind::Message,
+                    from: None,
+                    by: Some(by.to_string()),
+                    status: None,
+                },
+                format!("command line:{by}"),
+            )
+        }
+    };
+    let client_turn_id = optional_text(args, "clientRequestId")
+        .map(|key| format!("ct_send_{}", delegation::request_key(&sender, key)));
+    let sent = host
+        .steer_message(
+            &target.id,
+            message,
+            TurnOverrides::default(),
+            Vec::new(),
+            Vec::new(),
+            client_turn_id,
+            Some(OrxDisplay {
+                text: written.to_string(),
+                source,
+            }),
+        )
+        .await?;
+    Ok(match sent {
+        None => format!("Sent into chat `{}`'s running turn.", target.id),
+        Some(result)
+            if result.queued && !crate::local::harness::supports_steering(&target.harness) =>
+        {
+            format!(
+                "Queued for chat `{}`'s next turn: its agent takes no messages mid-turn.",
+                target.id
+            )
+        }
+        Some(result) if result.queued => {
+            format!("Queued for chat `{}`'s next turn.", target.id)
+        }
+        Some(_) => format!("Chat `{}` started a turn with your message.", target.id),
+    })
+}
+
 async fn delegate(state: &AppState, caller: &StoredChatSession, args: &Value) -> Result<String> {
     let store = Store::open()?;
     let delegation = store.delegation(&caller.id)?;
@@ -585,6 +664,7 @@ async fn delegate(state: &AppState, caller: &StoredChatSession, args: &Value) ->
                 source: OrxSource {
                     kind: OrxKind::Task,
                     from: Some(caller.id.clone()),
+                    by: None,
                     status: None,
                 },
             }),
@@ -754,7 +834,12 @@ async fn wait(state: &AppState, caller: &StoredChatSession, args: &Value) -> Res
     }
 }
 
-async fn chats(state: &AppState, caller: &StoredChatSession, args: &Value) -> Result<String> {
+/// Chats around `caller`, or for a person at the command line, chats they name or search for.
+async fn chats(
+    host: &ChatHost,
+    caller: Option<&StoredChatSession>,
+    args: &Value,
+) -> Result<String> {
     let view = optional_text(args, "view");
     let query = optional_text(args, "query");
     let relation = optional_text(args, "relation");
@@ -770,7 +855,7 @@ async fn chats(state: &AppState, caller: &StoredChatSession, args: &Value) -> Re
         .unwrap_or(20)
         .clamp(1, 50) as usize;
 
-    let activity = Activity::read(state).await?;
+    let activity = Activity::read(host).await?;
     let store = Store::open()?;
     let listing = Listing {
         activity,
@@ -779,7 +864,7 @@ async fn chats(state: &AppState, caller: &StoredChatSession, args: &Value) -> Re
             .into_iter()
             .map(|project| (project.id, project.name))
             .collect(),
-        caller: &caller.id,
+        caller: caller.map(|caller| caller.id.as_str()),
         store: &store,
     };
 
@@ -860,7 +945,10 @@ async fn chats(state: &AppState, caller: &StoredChatSession, args: &Value) -> Re
             }
         }
         (None, None, relation) => {
-            let of = chat(&store, optional_text(args, "of").unwrap_or(&caller.id))?;
+            let of = optional_text(args, "of")
+                .or(caller.map(|caller| caller.id.as_str()))
+                .ok_or_else(|| anyhow!("Name the chat `relation` starts from in `of`."))?;
+            let of = chat(&store, of)?;
             match relation {
                 "parent" => match parent(&store, &of.id)? {
                     Some((id, kind)) => {
@@ -955,10 +1043,10 @@ struct Activity {
 }
 
 impl Activity {
-    async fn read(state: &AppState) -> Result<Self> {
+    async fn read(host: &ChatHost) -> Result<Self> {
         Ok(Self {
-            busy: state.chat.busy_sessions().await.into_iter().collect(),
-            background: state.chat.waiting_on().await?.into_keys().collect(),
+            busy: host.busy_sessions().await.into_iter().collect(),
+            background: host.waiting_on().await?.into_keys().collect(),
             runs: Store::open()?
                 .chat_active_runs()?
                 .into_iter()
@@ -1011,7 +1099,7 @@ impl Activity {
 struct Listing<'a> {
     activity: Activity,
     projects: HashMap<String, String>,
-    caller: &'a str,
+    caller: Option<&'a str>,
     store: &'a Store,
 }
 
@@ -1031,7 +1119,7 @@ impl Listing<'_> {
             .get(&session.project_id)
             .map_or(session.project_id.as_str(), String::as_str);
         let model = session.model.as_deref().unwrap_or(&session.harness);
-        let you = if session.id == self.caller {
+        let you = if self.caller == Some(session.id.as_str()) {
             " (you)"
         } else {
             ""

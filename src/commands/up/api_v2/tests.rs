@@ -1144,6 +1144,188 @@ async fn orx_milestone_notes_what_changed_and_says_why_when_it_cannot() {
 }
 
 #[tokio::test]
+async fn orx_chat_reads_and_messages_chats_under_the_senders_name() {
+    use crate::commands::chat::{answer, FROM_ENV};
+    use crate::local::chat::{
+        CHAT_SESSION_ENV, ORX_MESSAGE_PREFIX, UP_AUTH_TOKEN_ENV, UP_PORT_ENV,
+    };
+    use clap::Parser;
+    if !crate::config::in_test_child(&[CHAT_SESSION_ENV, UP_AUTH_TOKEN_ENV, UP_PORT_ENV, FROM_ENV])
+    {
+        return;
+    }
+    let f = Fixture::new().await;
+    // The chat tools open the store every orx process shares; the server's own copy admits sends.
+    let shared = Store::open().unwrap();
+    shared.put_chat_session("chat", "claude-code");
+    f.api.store().put_chat_session("chat", "claude-code");
+    for (id, chat) in [("exp_owned", Some("chat")), ("exp_loose", None)] {
+        shared
+            .create_local_experiment(&crate::local::model::LocalExperiment {
+                id: id.into(),
+                project_id: "project".into(),
+                parent_experiment_id: None,
+                slug: id.into(),
+                branch_name: format!("orx/{id}"),
+                title: None,
+                description: None,
+                run_command: "train".into(),
+                agent_status: "idle".into(),
+                created_at: 1,
+                updated_at: 1,
+                chat_session_id: chat.map(str::to_string),
+                archived: false,
+            })
+            .unwrap();
+    }
+    // Sent earlier from the command line and since delivered.
+    shared
+        .upsert_chat_message(&crate::store::StoredChatMessage {
+            id: "msg_6a1c0de5".into(),
+            session_id: "chat".into(),
+            role: "user".into(),
+            parts_json: json!([{
+                "id": "p0",
+                "type": "text",
+                "text": "Plot the reward curve next.",
+                "orx": { "kind": "message", "by": "Prof. Li" },
+            }])
+            .to_string(),
+            created_at: 1,
+            completed_at: Some(1),
+            parent_id: None,
+            base_native_session_id: None,
+            result_native_session_id: None,
+            native_harness: None,
+            result_native_message_id: None,
+        })
+        .unwrap();
+    std::env::remove_var(CHAT_SESSION_ENV);
+    std::env::remove_var(FROM_ENV);
+    std::env::set_var(UP_PORT_ENV, f.descriptor.port.to_string());
+    std::env::set_var(UP_AUTH_TOKEN_ENV, &f.descriptor.token);
+    let orx = |args: &[&str]| {
+        let cli = crate::Cli::try_parse_from(["orx", "chat"].iter().chain(args).copied());
+        let Some(crate::Command::Chat(chat)) = cli.unwrap().command else {
+            panic!("chat command")
+        };
+        answer(chat.command)
+    };
+
+    let listed = orx(&["list"]).await.unwrap();
+    assert!(listed.contains("- `chat`"), "{listed}");
+    let status = orx(&["status", "--exp", "exp_owned"]).await.unwrap();
+    assert!(status.contains("Chat `chat`"), "{status}");
+    let read = orx(&["read", "--chat", "chat"]).await.unwrap();
+    assert!(
+        read.contains("Prof. Li") && read.contains("Plot the reward curve next."),
+        "an agent reading the chat sees who wrote it: {read}"
+    );
+
+    f.api.chat.hold_turn("chat").await;
+    let sent = orx(&[
+        "send",
+        "--exp",
+        "exp_owned",
+        "--from",
+        "Prof. Li",
+        "Halve the learning rate.",
+    ])
+    .await
+    .unwrap();
+    assert!(sent.contains("Queued for chat `chat`"), "{sent}");
+    std::env::set_var(FROM_ENV, "Ana");
+    let again = orx(&["send", "--chat", "chat", "Rerun with three seeds."])
+        .await
+        .unwrap();
+    assert!(again.contains("Queued"), "{again}");
+    let shown: Vec<Value> = f
+        .api
+        .chat
+        .queued_items("chat")
+        .into_iter()
+        .map(|item| item["text"].clone())
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            json!("Halve the learning rate."),
+            json!("Rerun with three seeds.")
+        ],
+        "the dashboard queues each message as written"
+    );
+    let queued: Vec<Value> = shared
+        .list_queued_chat_messages_for_session("chat")
+        .unwrap()
+        .iter()
+        .map(|row| serde_json::from_str(&row.payload_json).unwrap())
+        .collect();
+    for (message, by, words) in [
+        (&queued[0], "Prof. Li", "Halve the learning rate."),
+        (&queued[1], "Ana", "Rerun with three seeds."),
+    ] {
+        let told = message["text"].as_str().unwrap();
+        assert!(
+            told.starts_with(ORX_MESSAGE_PREFIX) && told.contains(by) && told.ends_with(words),
+            "the agent reads who sent it: {told}"
+        );
+        assert_eq!(message["orx"][0]["source"]["by"], json!(by), "{message}");
+    }
+
+    let refusal = |result: Result<String>| result.unwrap_err().to_string();
+    std::env::remove_var(FROM_ENV);
+    assert!(refusal(orx(&["send", "--chat", "chat", "x"]).await).contains("--from"));
+    assert!(
+        refusal(orx(&["send", "--chat", "chat", "--from", "Ana\nLi", "x"]).await)
+            .contains("one line")
+    );
+    assert!(
+        refusal(orx(&["send", "--chat", "gone", "--from", "Ana", "x"]).await)
+            .contains("No chat `gone`")
+    );
+    assert!(refusal(orx(&["status", "--exp", "exp_loose"]).await).contains("belongs to no chat"));
+    assert!(refusal(orx(&["status", "--exp", "exp_gone"]).await).contains("not found"));
+    assert!(refusal(orx(&["read"]).await).contains("--chat"));
+    f.refuse_admission.store(true, Ordering::SeqCst);
+    assert!(
+        refusal(orx(&["send", "--chat", "chat", "--from", "Ana", "x"]).await)
+            .contains("data-directory move"),
+        "a send waits out a move"
+    );
+    f.refuse_admission.store(false, Ordering::SeqCst);
+    assert_eq!(
+        shared
+            .list_queued_chat_messages_for_session("chat")
+            .unwrap()
+            .len(),
+        2,
+        "no refused send was queued"
+    );
+    assert!(
+        crate::Cli::try_parse_from(["orx", "chat", "list", "--relation", "tree"]).is_err(),
+        "from the command line a relation names the chat it starts from"
+    );
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let older = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        axum::serve(listener, Router::new().fallback(super::super::spa))
+            .await
+            .unwrap()
+    });
+    std::env::set_var(UP_PORT_ENV, older.to_string());
+    assert!(refusal(orx(&["list"]).await).contains("predates `orx chat`"));
+    let gone = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    std::env::set_var(UP_PORT_ENV, gone.to_string());
+    assert!(refusal(orx(&["list"]).await).contains("Couldn't reach"));
+}
+
+#[tokio::test]
 async fn project_wait_resync_excludes_already_completed_runs() {
     let f = Fixture::new().await;
     f.insert("old", "exp", "project", "done");

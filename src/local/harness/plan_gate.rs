@@ -337,6 +337,8 @@ fn is_readonly_orx(tokens: &[&str], stage: &str) -> bool {
         // Verbs with a write subcommand: allow only the read-only subcommand(s).
         "project" => matches!(subcommand(&mut rest), Some("view")),
         "instructions" => matches!(subcommand(&mut rest), None | Some("show")),
+        // Reading chats changes nothing; `send` starts or steers a turn.
+        "chat" => matches!(subcommand(&mut rest), Some("list" | "status" | "read")),
         "alphaxiv" => match subcommand(&mut rest) {
             Some("library" | "tools") => true,
             Some("call") => rest.next().is_some_and(|tool| {
@@ -509,6 +511,16 @@ mod tests {
         assert!(allowed("orx instructions"));
         assert!(allowed("orx instructions show"));
         assert!(!allowed("orx instructions propose draft.md"));
+    }
+
+    #[test]
+    fn reading_chats_is_a_read_but_sending_is_gated() {
+        assert!(allowed("orx chat list --working"));
+        assert!(allowed("orx chat status --exp baseline"));
+        assert!(allowed("orx chat read --chat chat_1 --limit 5"));
+        assert!(!allowed(
+            "orx chat send --chat chat_1 --from Ana \"halve the rate\""
+        ));
     }
 
     #[test]
@@ -862,7 +874,14 @@ mod tests {
             );
         }
         // The verbs with mixed read/write subcommands must also be real.
-        for verb in ["project", "exp", "agents", "alphaxiv", "instructions"] {
+        for verb in [
+            "project",
+            "exp",
+            "agents",
+            "alphaxiv",
+            "instructions",
+            "chat",
+        ] {
             assert!(real.contains(verb), "`{verb}` is not a real orx command");
         }
     }

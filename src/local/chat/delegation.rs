@@ -364,6 +364,7 @@ pub fn author(message: &StoredChatMessage) -> String {
         .into_iter()
         .find_map(|part| part.orx);
     match source {
+        Some(OrxSource { by: Some(by), .. }) => format!("{by}, from this machine's command line"),
         Some(OrxSource {
             from: Some(from),
             kind: OrxKind::Task | OrxKind::Message | OrxKind::Answer | OrxKind::Question,
@@ -475,12 +476,13 @@ pub(super) fn question_body(prompt: &WirePrompt) -> String {
     lines.join("\n").trim().to_string()
 }
 
-/// One chat as `viewer` sees it: working, asking, or idle with its answer.
+/// One chat as `viewer` sees it: working, asking, or idle with its answer. A person at the
+/// command line views from no chat.
 pub fn status(
     store: &Store,
     target: &StoredChatSession,
     working: bool,
-    viewer: &str,
+    viewer: Option<&str>,
 ) -> Result<String> {
     let model = target.model.clone().unwrap_or_default();
     let pending = pending_prompt(store, &target.id)?;
@@ -513,10 +515,13 @@ pub fn status(
         }
         (None, false, None) => format!("Chat `{}` ({model}) has not run a turn.", target.id),
     };
-    let paused = store
-        .list_chat_subscriptions(Some(viewer))?
-        .into_iter()
-        .any(|sub| sub.target_session_id == target.id && sub.paused);
+    let paused = match viewer {
+        Some(viewer) => store
+            .list_chat_subscriptions(Some(viewer))?
+            .into_iter()
+            .any(|sub| sub.target_session_id == target.id && sub.paused),
+        None => false,
+    };
     if paused {
         text.push_str(
             "\nThe user turned off its notifications to you; read it with `status` when you need it.",
@@ -1025,7 +1030,7 @@ mod tests {
             ["answer"],
             "only the user answers a chat that is not a delegate"
         );
-        let status = status(&store, &child, false, &parent.id).unwrap();
+        let status = status(&store, &child, false, Some(&parent.id)).unwrap();
         assert!(
             status.contains("waits for the user to answer its question"),
             "{status}"

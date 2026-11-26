@@ -191,6 +191,7 @@ fn source(kind: OrxKind, from: Option<&str>, status: Option<&str>) -> OrxSource 
     OrxSource {
         kind,
         from: from.map(str::to_string),
+        by: None,
         status: status.map(str::to_string),
     }
 }

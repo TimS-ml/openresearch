@@ -1773,6 +1773,8 @@ export interface ChatPart {
 export interface OrxSource {
   kind: "task" | "message" | "answer" | "question" | "run" | "monitoring";
   from?: string;
+  /** The name a person at the server's machine signed it with, sending it with `orx chat send`. */
+  by?: string;
   /** A run's status, or the state a chat's turn ended in. */
   status?: string;
 }
