@@ -1074,4 +1074,51 @@ mod tests {
         assert_eq!(answer(&store, "missing").unwrap(), "");
         let _ = std::fs::remove_dir_all(dir);
     }
+
+    /// The dashboard's card tests read the same file.
+    #[test]
+    fn shipped_orx_sources_keep_their_fields_and_name_their_sender() {
+        let vectors: Value = serde_json::from_str(include_str!(
+            "../../../tests/contracts/chat-orx-sources.json"
+        ))
+        .unwrap();
+        for vector in vectors["sources"].as_array().unwrap() {
+            let part = json!({
+                "id": "p0",
+                "type": "text",
+                "text": "Halve the learning rate before the next run.",
+                "orx": vector["orx"],
+            });
+            let wire: WirePart = serde_json::from_value(part.clone()).unwrap();
+            assert_eq!(
+                serde_json::to_value(&wire).unwrap(),
+                part,
+                "rewriting a stored part keeps every field"
+            );
+            let named = author(&StoredChatMessage {
+                id: "msg_6a1c0de5".into(),
+                session_id: "chat".into(),
+                role: "user".into(),
+                parts_json: json!([part]).to_string(),
+                created_at: 1,
+                completed_at: Some(1),
+                parent_id: None,
+                base_native_session_id: None,
+                result_native_session_id: None,
+                native_harness: None,
+                result_native_message_id: None,
+            });
+            match &vector["sender"] {
+                Value::String(orx) => assert_eq!(&named, orx),
+                sender => {
+                    let name = sender
+                        .get("person")
+                        .or_else(|| sender.get("chat"))
+                        .and_then(Value::as_str)
+                        .unwrap();
+                    assert!(named.contains(name), "{vector}: {named}");
+                }
+            }
+        }
+    }
 }

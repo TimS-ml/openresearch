@@ -1,0 +1,8 @@
+{
+  "sources": [
+    { "orx": { "kind": "message", "by": "Prof. Li" }, "sender": { "person": "Prof. Li" } },
+    { "orx": { "kind": "message", "from": "chat_parent" }, "sender": { "chat": "chat_parent" } },
+    { "orx": { "kind": "task", "from": "chat_parent" }, "sender": { "chat": "chat_parent" } },
+    { "orx": { "kind": "message" }, "sender": "orx" }
+  ]
+}

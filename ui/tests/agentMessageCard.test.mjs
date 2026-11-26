@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import { act, createElement } from "react";
 import { AgentMessageCard } from "../src/components/AgentMessageCard.tsx";
@@ -8,8 +9,9 @@ import { render } from "./render.mjs";
 
 const text = "Halve the learning rate before the next run.";
 const opened = [];
+const titles = { chat_tuning: "Tuning", chat_parent: "Ablations" };
 const links = {
-  chat: (id) => (id === "chat_tuning" ? { title: "Tuning", harness: "codex" } : undefined),
+  chat: (id) => (titles[id] ? { title: titles[id], harness: "codex" } : undefined),
   onOpenChat: (id) => opened.push(id),
 };
 const card = (orx) =>
@@ -25,6 +27,18 @@ test("a message sent from the command line names the person who signed it, and o
   const preview = [...container.querySelectorAll("button")].find((button) => button.getAttribute("aria-expanded") === "false");
   await act(async () => preview.click());
   assert.ok(container.textContent.includes(text), container.textContent);
+});
+
+// The server's author test reads the same file.
+const { sources } = JSON.parse(readFileSync(new URL("../../tests/contracts/chat-orx-sources.json", import.meta.url), "utf8"));
+
+test("each stored orx source shipped writers produce names its sender", async () => {
+  for (const { orx, sender } of sources) {
+    const { container, unmount } = await render(card(orx));
+    const named = sender === "orx" ? m.agent_message_openresearch() : sender.person ?? links.chat(sender.chat).title;
+    assert.equal(senderOf(container).textContent, m.agent_message_from({ sender: named }), JSON.stringify(orx));
+    await unmount();
+  }
 });
 
 test("a message from another chat still names that chat and opens it", async () => {
