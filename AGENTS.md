@@ -57,6 +57,7 @@ These documents introduce how the pieces of OpenResearch fit together: the reaso
 - [The dashboard](arc/dashboard.md): the guard, live state, the React app.
 - [The desktop app and releases](arc/desktop.md): app mode, updates, shipping.
 - [Surviving restarts](arc/restarts.md): keepers, checkpoints, handing work to the next server.
+- [Collaborator comments](arc/comments.md): feedback left on the host, read by the experimenter's own agent.
 
 ## Running it
 
