@@ -337,6 +337,8 @@ fn is_readonly_orx(tokens: &[&str], stage: &str) -> bool {
         // Verbs with a write subcommand: allow only the read-only subcommand(s).
         "project" => matches!(subcommand(&mut rest), Some("view")),
         "instructions" => matches!(subcommand(&mut rest), None | Some("show")),
+        // Listing comments changes nothing; adding or acknowledging one writes the store.
+        "comment" => matches!(subcommand(&mut rest), Some("list")),
         "alphaxiv" => match subcommand(&mut rest) {
             Some("library" | "tools") => true,
             Some("call") => rest.next().is_some_and(|tool| {
@@ -502,6 +504,18 @@ mod tests {
 
     fn allowed(command: &str) -> bool {
         decide(&payload(command)).is_some()
+    }
+
+    #[test]
+    fn listing_comments_is_a_read_but_writing_one_is_gated() {
+        assert!(allowed("orx comment list --unacked --json"));
+        assert!(allowed("orx comment list --exp baseline"));
+        assert!(!allowed(
+            "orx comment add --exp baseline --from Ana \"halve the rate\""
+        ));
+        assert!(!allowed(
+            "orx comment ack cmt_3fa9c1d2 --exp lr-half \"halved it\""
+        ));
     }
 
     #[test]
@@ -862,7 +876,14 @@ mod tests {
             );
         }
         // The verbs with mixed read/write subcommands must also be real.
-        for verb in ["project", "exp", "agents", "alphaxiv", "instructions"] {
+        for verb in [
+            "project",
+            "exp",
+            "agents",
+            "alphaxiv",
+            "instructions",
+            "comment",
+        ] {
             assert!(real.contains(verb), "`{verb}` is not a real orx command");
         }
     }

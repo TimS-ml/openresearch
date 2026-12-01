@@ -1,0 +1,21 @@
+{
+  "projectId": "proj_comments",
+  "comments": [
+    {
+      "id": "cmt_0a1b2c3d",
+      "experimentId": "baseline",
+      "author": "Ana",
+      "body": "Halve the learning rate before the next run.\nKeep the seed.",
+      "createdAt": 1000,
+      "ack": { "at": 2000, "experimentId": "lr-half", "note": "Halved the rate in lr-half and launched it." }
+    },
+    {
+      "id": "cmt_4e5f6a7b",
+      "experimentId": null,
+      "author": "Ben",
+      "body": "Plot the reward curve against the baseline.",
+      "createdAt": 3000,
+      "ack": null
+    }
+  ]
+}

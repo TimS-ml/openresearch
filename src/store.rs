@@ -8,6 +8,7 @@
 //! Data dir: resolved by [`data_dir`].
 
 mod acp;
+mod comments;
 mod costs;
 mod env;
 mod flags;
@@ -16,6 +17,7 @@ pub(crate) mod search;
 mod telemetry;
 mod usage_limits;
 mod watch;
+pub(crate) use comments::{CommentAck, StoredComment};
 pub(crate) use costs::{BilledRun, Per, Quote};
 pub(crate) use env::ProjectEnvVar;
 pub(crate) use flags::{
@@ -1783,6 +1785,19 @@ impl Store {
             );
             CREATE INDEX IF NOT EXISTS idx_chat_report_notes_chat
                 ON chat_report_notes(chat_session_id, id);
+            CREATE TABLE IF NOT EXISTS comments (
+                id                TEXT PRIMARY KEY,
+                project_id        TEXT NOT NULL,
+                experiment_id     TEXT,
+                author            TEXT NOT NULL,
+                body              TEXT NOT NULL,
+                created_at        INTEGER NOT NULL,
+                acked_at          INTEGER,
+                ack_experiment_id TEXT,
+                ack_note          TEXT
+            );
+            CREATE INDEX IF NOT EXISTS idx_comments_project
+                ON comments(project_id, created_at);
             CREATE TABLE IF NOT EXISTS ui_state (
                 id                       INTEGER PRIMARY KEY CHECK (id = 1),
                 onboarding_completed     INTEGER NOT NULL DEFAULT 0,
@@ -4459,6 +4474,7 @@ impl Store {
             "DELETE FROM local_experiments WHERE project_id = ?1",
             params![id],
         )?;
+        tx.execute("DELETE FROM comments WHERE project_id = ?1", params![id])?;
         tx.execute("DELETE FROM local_projects WHERE id = ?1", params![id])?;
         tx.commit()?;
         self.remove_unreferenced_chat_attachments(attachments);

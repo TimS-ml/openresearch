@@ -32,7 +32,7 @@ collaborator ── Q&A desk (reads, records) ──┐
 | `orx comment list [--exp <experiment>] [--unacked] [--json]` | anyone on the host; the experimenter's agent over SSH | the project's comments, oldest first, each with its acknowledgement |
 | `orx comment ack <comment> [--exp <experiment>] <what was done>` | the experimenter's agent | records how a comment was handled |
 
-The project is the one `--project`, `--exp` or the working directory names (`src/local/resolve.rs`). Listing is a read in plan mode; adding and acknowledging are writes. The commands write the store directly, like `orx exp desc`, so they work while no `orx up` runs.
+The project is the one `--project`, `--exp`, the calling chat or the working directory names (`src/local/resolve.rs`). Listing is a read in plan mode; adding and acknowledging are writes. The commands write the store directly, like `orx exp desc`, so they work while no `orx up` runs.
 
 ## Handling is at least once
 
@@ -84,5 +84,5 @@ No host name, address, account or network name belongs in the code, its tests or
 
 - **Pushing a comment into a chat on the host** (`orx chat send`, prototyped and removed): it wakes an agent on the host, which this design does not have, and lets that agent act on feedback.
 - **A cloud database:** a new egress path and credential, for a host the experimenter already reaches over SSH.
-- **Opening `orx up` to the private network** (`--host 0.0.0.0`): it has no login, so anyone on that network could drive its agents and terminals.
+- **Opening `orx up` to the private network** (its `--host` option): it has no login, so anyone on that network could drive its agents and terminals.
 - **A run's notify file:** rate limited, tied to one live run, and framed to agents as data the run printed.

@@ -171,6 +171,10 @@ enum Command {
     /// an OpenResearch chat; orx writes the report itself.
     Milestone(MilestoneArgs),
 
+    /// Leave feedback on a project's experiments, list it, or record how it was handled.
+    /// Collaborators write comments; the experimenter's agent reads and acknowledges them.
+    Comment(CommentArgs),
+
     /// Internal: the Claude plan-mode `PreToolUse` hook body. Reads the hook
     /// payload on stdin and prints an allow decision for read-only `orx`
     /// inspection; not a user command.
@@ -1095,6 +1099,60 @@ pub struct MilestoneArgs {
     pub note: String,
 }
 
+#[derive(Args, Debug)]
+pub struct CommentArgs {
+    #[command(subcommand)]
+    pub command: CommentCommand,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum CommentCommand {
+    /// Store a comment as written, signed with your name.
+    Add {
+        /// The project, when the working directory is not in it.
+        #[arg(long)]
+        project: Option<String>,
+        /// The experiment the comment is about.
+        #[arg(long = "exp")]
+        experiment: Option<String>,
+        /// Who the comment is from. Defaults to `$ORX_FROM`.
+        #[arg(long)]
+        from: Option<String>,
+        /// The comment, or `-` to read it from stdin.
+        #[arg(allow_hyphen_values = true)]
+        text: String,
+    },
+    /// The project's comments, oldest first, each with how it was handled.
+    List {
+        /// The project, when the working directory is not in it.
+        #[arg(long)]
+        project: Option<String>,
+        /// Only comments about this experiment.
+        #[arg(long = "exp")]
+        experiment: Option<String>,
+        /// Only comments not yet handled.
+        #[arg(long)]
+        unacked: bool,
+        /// How many of the newest comments, at most 200.
+        #[arg(long, default_value_t = 50)]
+        limit: usize,
+        /// Print JSON for an agent to read.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Record how a comment was handled. The first record stands.
+    Ack {
+        /// The comment's id, such as `cmt_3fa9c1d2`.
+        id: String,
+        /// The experiment created or changed because of it.
+        #[arg(long = "exp")]
+        experiment: Option<String>,
+        /// What was done, in at most 500 characters.
+        #[arg(allow_hyphen_values = true)]
+        note: String,
+    },
+}
+
 #[derive(ValueEnum, Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 #[value(rename_all = "snake_case")]
 #[serde(rename_all = "snake_case")]
@@ -1719,6 +1777,7 @@ fn command_name(command: &Command) -> &'static str {
         Command::Telemetry(_) => "telemetry",
         Command::Feedback(_) => "feedback",
         Command::Milestone(_) => "milestone",
+        Command::Comment(_) => "comment",
         Command::PlanGate => "plan-gate",
         Command::InvocationGate => "invocation-gate",
         Command::Mcp => "mcp",
@@ -1790,6 +1849,7 @@ async fn dispatch(command: Command) -> error::Result<()> {
         Command::Telemetry(args) => commands::telemetry::run(args).await,
         Command::Feedback(args) => commands::feedback::run(args).await,
         Command::Milestone(args) => commands::milestone::run(args).await,
+        Command::Comment(args) => commands::comment::run(args).await,
         // Handled before dispatch (fast path, no telemetry/update check).
         Command::PlanGate => commands::plan_gate::run().await,
         Command::InvocationGate => unreachable!("handled before dispatch"),
