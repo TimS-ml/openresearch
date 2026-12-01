@@ -190,7 +190,6 @@ impl ChatHost {
                 source: OrxSource {
                     kind: OrxKind::Message,
                     from: None,
-                    by: None,
                     status: None,
                 },
             };

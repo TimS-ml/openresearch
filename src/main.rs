@@ -171,10 +171,6 @@ enum Command {
     /// an OpenResearch chat; orx writes the report itself.
     Milestone(MilestoneArgs),
 
-    /// List, read and message OpenResearch chats from a terminal on this machine, signed with
-    /// your name: for a collaborator, or an agent orx did not start.
-    Chat(ChatArgs),
-
     /// Internal: the Claude plan-mode `PreToolUse` hook body. Reads the hook
     /// payload on stdin and prints an allow decision for read-only `orx`
     /// inspection; not a user command.
@@ -1099,79 +1095,6 @@ pub struct MilestoneArgs {
     pub note: String,
 }
 
-#[derive(Args, Debug)]
-pub struct ChatArgs {
-    #[command(subcommand)]
-    pub command: ChatCommand,
-}
-
-#[derive(Subcommand, Debug)]
-pub enum ChatCommand {
-    /// List chats, one line each: the inbox by default, those at work, a search of every
-    /// chat's messages, or the chats around one.
-    List {
-        /// Chats whose agent, delegates or experiments are at work.
-        #[arg(long, conflicts_with_all = ["query", "relation"])]
-        working: bool,
-        /// Words to find in chats' messages, finished chats included.
-        #[arg(long, conflicts_with = "relation")]
-        query: Option<String>,
-        /// The chats linked to `--of` by who started whom.
-        #[arg(long, value_parser = ["parent", "children", "siblings", "tree"], requires = "of")]
-        relation: Option<String>,
-        /// The chat `--relation` starts from.
-        #[arg(long, requires = "relation")]
-        of: Option<String>,
-        /// How many chats, at most 50.
-        #[arg(long, default_value_t = 20)]
-        limit: u64,
-    },
-    /// What one chat is doing: working, waiting on someone, or idle with its last answer.
-    Status {
-        #[command(flatten)]
-        target: ChatTarget,
-    },
-    /// A chat's recent messages, oldest first, each with the ref that cites it.
-    Read {
-        #[command(flatten)]
-        target: ChatTarget,
-        /// One message in full, by its ref, such as `msg_3fa9c1d2`.
-        #[arg(long = "ref", conflicts_with = "before")]
-        reference: Option<String>,
-        /// Messages older than this ref.
-        #[arg(long)]
-        before: Option<String>,
-        /// How many messages, at most 50.
-        #[arg(long, default_value_t = 10)]
-        limit: u64,
-    },
-    /// Send a message to a chat, signed with your name. It runs as the chat's next turn, or
-    /// joins its running turn when its agent takes messages mid-turn.
-    Send {
-        #[command(flatten)]
-        target: ChatTarget,
-        /// Who the message is from, as the chat's agent and transcript show it. Defaults to
-        /// `$ORX_FROM`.
-        #[arg(long)]
-        from: Option<String>,
-        /// The message, or `-` to read it from stdin.
-        #[arg(allow_hyphen_values = true)]
-        message: String,
-    },
-}
-
-/// The chat an `orx chat` command acts on: by its id, or as the chat an experiment belongs to.
-#[derive(Args, Debug)]
-#[group(multiple = false)]
-pub struct ChatTarget {
-    /// The chat's id, such as `chat_3fa9c1d2`; `orx chat list` shows them.
-    #[arg(long)]
-    pub chat: Option<String>,
-    /// An experiment's id: its chat, the one that runs it.
-    #[arg(long = "exp")]
-    pub experiment: Option<String>,
-}
-
 #[derive(ValueEnum, Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 #[value(rename_all = "snake_case")]
 #[serde(rename_all = "snake_case")]
@@ -1796,7 +1719,6 @@ fn command_name(command: &Command) -> &'static str {
         Command::Telemetry(_) => "telemetry",
         Command::Feedback(_) => "feedback",
         Command::Milestone(_) => "milestone",
-        Command::Chat(_) => "chat",
         Command::PlanGate => "plan-gate",
         Command::InvocationGate => "invocation-gate",
         Command::Mcp => "mcp",
@@ -1868,7 +1790,6 @@ async fn dispatch(command: Command) -> error::Result<()> {
         Command::Telemetry(args) => commands::telemetry::run(args).await,
         Command::Feedback(args) => commands::feedback::run(args).await,
         Command::Milestone(args) => commands::milestone::run(args).await,
-        Command::Chat(args) => commands::chat::run(args).await,
         // Handled before dispatch (fast path, no telemetry/update check).
         Command::PlanGate => commands::plan_gate::run().await,
         Command::InvocationGate => unreachable!("handled before dispatch"),

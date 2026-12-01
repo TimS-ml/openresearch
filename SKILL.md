@@ -20,11 +20,5 @@ every experiment, and its loop turns each finished run into one of four moves:
 sibling, **promote** the winner and descend, or **stop**. `orx-project-admin` finds
 the project, experiment and run ids commands take.
 
-Outside an OpenResearch chat, such as a terminal where a collaborator talks to
-you, read and message chats with `orx chat list/status/read/send`; `--exp`
-finds an experiment's chat. `send` wakes that chat's agent with the message,
-signed `--from` the person (default `$ORX_FROM`): pass their own words, not a
-summary. Inside a chat, use the orx MCP tools instead.
-
 Local commands need no sign-in. When a compute or account command reports
 `Not logged in`, ask the user to run `orx login`.

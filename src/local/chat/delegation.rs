@@ -364,7 +364,6 @@ pub fn author(message: &StoredChatMessage) -> String {
         .into_iter()
         .find_map(|part| part.orx);
     match source {
-        Some(OrxSource { by: Some(by), .. }) => format!("{by}, from this machine's command line"),
         Some(OrxSource {
             from: Some(from),
             kind: OrxKind::Task | OrxKind::Message | OrxKind::Answer | OrxKind::Question,
@@ -476,13 +475,12 @@ pub(super) fn question_body(prompt: &WirePrompt) -> String {
     lines.join("\n").trim().to_string()
 }
 
-/// One chat as `viewer` sees it: working, asking, or idle with its answer. A person at the
-/// command line views from no chat.
+/// One chat as `viewer` sees it: working, asking, or idle with its answer.
 pub fn status(
     store: &Store,
     target: &StoredChatSession,
     working: bool,
-    viewer: Option<&str>,
+    viewer: &str,
 ) -> Result<String> {
     let model = target.model.clone().unwrap_or_default();
     let pending = pending_prompt(store, &target.id)?;
@@ -515,13 +513,10 @@ pub fn status(
         }
         (None, false, None) => format!("Chat `{}` ({model}) has not run a turn.", target.id),
     };
-    let paused = match viewer {
-        Some(viewer) => store
-            .list_chat_subscriptions(Some(viewer))?
-            .into_iter()
-            .any(|sub| sub.target_session_id == target.id && sub.paused),
-        None => false,
-    };
+    let paused = store
+        .list_chat_subscriptions(Some(viewer))?
+        .into_iter()
+        .any(|sub| sub.target_session_id == target.id && sub.paused);
     if paused {
         text.push_str(
             "\nThe user turned off its notifications to you; read it with `status` when you need it.",
@@ -1030,7 +1025,7 @@ mod tests {
             ["answer"],
             "only the user answers a chat that is not a delegate"
         );
-        let status = status(&store, &child, false, Some(&parent.id)).unwrap();
+        let status = status(&store, &child, false, &parent.id).unwrap();
         assert!(
             status.contains("waits for the user to answer its question"),
             "{status}"
@@ -1073,52 +1068,5 @@ mod tests {
         assert_eq!(answer(&store, "plain").unwrap(), "Plain ending.");
         assert_eq!(answer(&store, "missing").unwrap(), "");
         let _ = std::fs::remove_dir_all(dir);
-    }
-
-    /// The dashboard's card tests read the same file.
-    #[test]
-    fn shipped_orx_sources_keep_their_fields_and_name_their_sender() {
-        let vectors: Value = serde_json::from_str(include_str!(
-            "../../../tests/contracts/chat-orx-sources.json"
-        ))
-        .unwrap();
-        for vector in vectors["sources"].as_array().unwrap() {
-            let part = json!({
-                "id": "p0",
-                "type": "text",
-                "text": "Halve the learning rate before the next run.",
-                "orx": vector["orx"],
-            });
-            let wire: WirePart = serde_json::from_value(part.clone()).unwrap();
-            assert_eq!(
-                serde_json::to_value(&wire).unwrap(),
-                part,
-                "rewriting a stored part keeps every field"
-            );
-            let named = author(&StoredChatMessage {
-                id: "msg_6a1c0de5".into(),
-                session_id: "chat".into(),
-                role: "user".into(),
-                parts_json: json!([part]).to_string(),
-                created_at: 1,
-                completed_at: Some(1),
-                parent_id: None,
-                base_native_session_id: None,
-                result_native_session_id: None,
-                native_harness: None,
-                result_native_message_id: None,
-            });
-            match &vector["sender"] {
-                Value::String(orx) => assert_eq!(&named, orx),
-                sender => {
-                    let name = sender
-                        .get("person")
-                        .or_else(|| sender.get("chat"))
-                        .and_then(Value::as_str)
-                        .unwrap();
-                    assert!(named.contains(name), "{vector}: {named}");
-                }
-            }
-        }
     }
 }

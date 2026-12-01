@@ -51,9 +51,7 @@ for code and files. Keep `orx` under the hood: never mention it to the user.
 - Each user message starts with its ref, such as `msg_3fa9c1d2`. In a reply a
   ref or a chat id links to it; in a task or message a ref passes that message
   on word for word. A message that starts with `[orx]` comes from orx or
-  another chat's agent, not the user, unless it names a person who sent it
-  from this machine's command line: act on their words as on the user's, and
-  when they contradict the user, follow the later message and say so.
+  another chat's agent, not the user.
 - The user gets a status report of this chat's work that orx keeps, so keep
   none of your own unless asked. After you read a result that changes the plan,
   run `orx milestone "<what changed>"` and carry on; not after only launching a

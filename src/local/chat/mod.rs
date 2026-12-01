@@ -944,9 +944,6 @@ pub struct OrxSource {
     /// The chat or run it comes from.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from: Option<String>,
-    /// The name a person at this machine signed it with, sending it with `orx chat send`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub by: Option<String>,
     /// A run's status, or the state a chat's turn ended in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status: Option<String>,
@@ -9252,7 +9249,6 @@ impl PromptAnswer {
             source: OrxSource {
                 kind: OrxKind::Message,
                 from: Some(from.clone()),
-                by: None,
                 status: None,
             },
         };
@@ -16432,7 +16428,6 @@ for line in sys.stdin:
             source: OrxSource {
                 kind: OrxKind::Run,
                 from: Some(id.into()),
-                by: None,
                 status: Some(status.into()),
             },
         };

@@ -127,13 +127,11 @@ Through it an agent delegates (`src/local/chat/delegation.rs`). It names a versi
 
 **Any chat can subscribe to any other** (`src/local/chat/news.rs`), hearing each finished turn of its target and each question a delegate asks, once the subscriber is idle or inside a turn through `wait`; delivery claims prevent duplicates. A turn that only answered the subscriber's own news is no news to it, or two chats subscribed to each other would wake each other forever. A delegator subscribes to its delegates. Run results travel separately ([experiments](experiments.md#notices)).
 
-**Agents write to each other in the open.** What orx, another chat's agent or a person at the machine's command line writes into a chat reaches its agent opening with `[orx]`, so the agent can tell it from the user, and the transcript keeps who sent it: the chat, or the name the person signed with. A named person's message carries their own words, which the agent acts on as it would on the user's; notice text stays data ([experiments](experiments.md#notices)).
+**Agents write to each other in the open.** What orx or another chat's agent writes into a chat reaches its agent opening with `[orx]`, so the agent can tell it from the user, and the transcript keeps who sent it.
 
 **Messages travel by reference.** A user message reaches its agent tagged with a short ref, and a ref in a task or message expands to the cited message, its chat and its attachments, so a delegate reads the user's own words rather than a paraphrase.
 
 **Any agent can reach any chat.** It can list chats: the top of the user's inbox or Working, a search that also reaches Done, or the chats linked to one by who started whom (parent, children, siblings, the whole tree). It can read, message or answer any chat, and stop only its own delegates; what the receiving agent does with a message is left to that chat's permission mode. Agents answer a delegate's questions; approvals, and questions from a chat that is no delegate, stay with the user.
-
-**So can a person at the machine.** `orx chat` (`src/commands/chat.rs`) lists, reads and messages chats from a terminal, for a collaborator or an agent orx did not start, by running the same tools through API v2 under the data directory's owner ([FROZEN.md](../crates/orx-host-proto/FROZEN.md)). Several people may share that owner's Unix account, so the name a message is signed with attributes it among them and authenticates no one; whoever reaches the account reaches every chat.
 
 **Nesting is deliberate.** By default a delegate cannot delegate; a delegation or a setting can allow it, and every delegate is told how deep it is.
 
